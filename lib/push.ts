@@ -13,6 +13,12 @@ let configPromise: Promise<ServerConfig> | null = null;
 export function getServerConfig(): Promise<ServerConfig> {
   configPromise ??= fetch("/api/push/config")
     .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
+    .then((config: ServerConfig) => {
+      // Only remember a fully set-up server, so adding keys later is picked up
+      // without a reload.
+      if (!config.scheduling) configPromise = null;
+      return config;
+    })
     .catch(() => {
       configPromise = null;
       return { push: false, scheduling: false, publicKey: null };
