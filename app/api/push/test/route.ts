@@ -1,4 +1,4 @@
-import { isPushConfigured, parseSubscription, pushStatusCode, sendTestPush } from "@/lib/server/push";
+import { errorDetail, isPushConfigured, parseSubscription, pushStatusCode, sendTestPush } from "@/lib/server/push";
 
 export async function POST(req: Request) {
   if (!isPushConfigured()) {
@@ -13,7 +13,13 @@ export async function POST(req: Request) {
   } catch (err) {
     const status = pushStatusCode(err);
     return Response.json(
-      { error: "Push service rejected the notification", status },
+      {
+        error:
+          status === 404 || status === 410
+            ? "This device's push subscription has expired. Turn notifications off and on again."
+            : `The push service rejected the notification: ${errorDetail(err)}`,
+        status,
+      },
       { status: status === 404 || status === 410 ? 410 : 502 },
     );
   }

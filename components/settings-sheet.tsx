@@ -1,9 +1,36 @@
 "use client";
 
-import { Bell, CloudOff, Download, HardDrive, PlusSquare, Send, Share, Sparkles, Trash2, Wifi } from "lucide-react";
+import {
+  AlertTriangle,
+  Bell,
+  CheckCircle2,
+  CloudOff,
+  Download,
+  HardDrive,
+  Loader2,
+  PlusSquare,
+  Send,
+  Share,
+  Sparkles,
+  Stethoscope,
+  Timer,
+  Trash2,
+  Wifi,
+  XCircle,
+} from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { getServerConfig, sendTestNotification, type ServerConfig } from "@/lib/push";
+import { db } from "@/lib/db";
+import {
+  getServerConfig,
+  lastPushError,
+  runServerChecks,
+  scheduleBackgroundTest,
+  sendTestNotification,
+  type PushError,
+  type ServerCheck,
+  type ServerConfig,
+} from "@/lib/push";
 import { cn } from "@/lib/cn";
 import { Sheet } from "./sheet";
 
@@ -44,6 +71,8 @@ function Row({
 const pill =
   "rounded-full bg-brand-500 px-4 py-2 text-sm font-semibold text-white shadow-brand active:scale-95 disabled:opacity-50";
 const ghost = "rounded-full bg-canvas px-4 py-2 text-sm font-semibold text-ink active:scale-95 disabled:opacity-50";
+const panelButton =
+  "flex flex-1 items-center justify-center gap-1 rounded-full bg-surface px-3 py-2 text-[13px] font-semibold text-ink shadow-card active:scale-95 disabled:opacity-50";
 
 export function SettingsSheet({
   open,
@@ -72,9 +101,10 @@ export function SettingsSheet({
   const test = async () => {
     setTesting(true);
     try {
-      const how = await sendTestNotification();
-      if (how === "unavailable") toast.error("Turn on notifications first");
-      else toast.success(how === "push" ? "Test push sent from the server" : "Test notification shown");
+      const result = await sendTestNotification();
+      if (result.kind === "unavailable") toast.error("Turn on notifications first");
+      else if (result.kind === "failed") toast.error("Server push failed", { description: result.error, duration: 12_000 });
+      else toast.success(result.kind === "push" ? "Test push sent from the server" : "Test notification shown");
     } catch {
       toast.error("Couldn't send a test notification");
     } finally {
@@ -128,11 +158,14 @@ export function SettingsSheet({
           tone={config?.scheduling ? "brand" : "muted"}
           title="Background delivery"
           detail={
-            config === null
-              ? "Checking…"
-              : config.scheduling
-                ? "Active. Reminders arrive on time even when the app is closed."
-                : "Reminders alert you while the app is open. Push delivery isn’t set up on the server yet, so alerts won’t arrive while it’s closed."
+            <>
+              {config === null
+                ? "Checking…"
+                : config.scheduling
+                  ? "Set up. Reminders are sent from the server, so they arrive even when the app is closed."
+                  : "Reminders alert you while the app is open. Push delivery isn’t set up on the server yet, so alerts won’t arrive while it’s closed."}
+              {config?.scheduling && <BackgroundPanel open={open} />}
+            </>
           }
         />
 
@@ -182,5 +215,95 @@ export function SettingsSheet({
         />
       </div>
     </Sheet>
+  );
+}
+
+const LEVEL_ICON = {
+  ok: <CheckCircle2 className="size-4 text-brand-500" />,
+  warn: <AlertTriangle className="size-4 text-amber-500" />,
+  fail: <XCircle className="size-4 text-rose-500" />,
+};
+
+/** Troubleshooting for closed-app delivery: queue status, setup check, live test. */
+function BackgroundPanel({ open }: { open: boolean }) {
+  const [queued, setQueued] = useState<{ armed: number; total: number } | null>(null);
+  const [error, setError] = useState<PushError | null>(null);
+  const [checks, setChecks] = useState<ServerCheck[] | null>(null);
+  const [busy, setBusy] = useState<"check" | "test" | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    db.reminders.toArray().then((all) => {
+      const upcoming = all.filter((r) => r.dueAt && !r.completedAt && r.dueAt > Date.now());
+      setQueued({ armed: upcoming.filter((r) => r.pushScheduled).length, total: upcoming.length });
+      setError(lastPushError());
+    });
+  }, [open]);
+
+  const check = async () => {
+    setBusy("check");
+    try {
+      setChecks(await runServerChecks());
+    } catch (err) {
+      toast.error("Couldn't run the checks", { description: String(err) });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const test = async () => {
+    setBusy("test");
+    try {
+      const result = await scheduleBackgroundTest();
+      if (result.ok) {
+        toast.success("Test queued for 1 minute from now", {
+          description: "Close the app and lock your phone now.",
+          duration: 10_000,
+        });
+      } else {
+        toast.error("Couldn't queue the test", { description: result.error, duration: 12_000 });
+      }
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="mt-3 space-y-3 rounded-2xl bg-canvas p-3.5 text-[13px]">
+      {queued && queued.total > 0 && (
+        <p className={queued.armed === queued.total ? "text-muted" : "font-semibold text-rose-600"}>
+          {queued.armed} of {queued.total} upcoming reminder{queued.total === 1 ? "" : "s"} queued on the server.
+        </p>
+      )}
+      {error && (
+        <p className="text-rose-600">
+          <span className="font-semibold">Last scheduling error:</span> {error.message}
+        </p>
+      )}
+
+      <div className="flex gap-2">
+        <button type="button" className={panelButton} onClick={check} disabled={busy !== null}>
+          {busy === "check" ? <Loader2 className="size-3.5 animate-spin" /> : <Stethoscope className="size-3.5" />}
+          Check setup
+        </button>
+        <button type="button" className={panelButton} onClick={test} disabled={busy !== null}>
+          {busy === "test" ? <Loader2 className="size-3.5 animate-spin" /> : <Timer className="size-3.5" />}
+          Test in 1 min
+        </button>
+      </div>
+
+      {checks && (
+        <ul className="space-y-2.5">
+          {checks.map((c) => (
+            <li key={c.id} className="flex gap-2">
+              <span className="mt-0.5 shrink-0">{LEVEL_ICON[c.level]}</span>
+              <span>
+                <span className="font-semibold text-ink">{c.label}.</span> <span className="text-muted [overflow-wrap:anywhere]">{c.detail}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

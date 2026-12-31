@@ -1,5 +1,6 @@
 import {
   cancelReminder,
+  errorDetail,
   isSchedulingConfigured,
   parseReminder,
   parseSubscription,
@@ -27,7 +28,10 @@ export async function POST(req: Request) {
       await sendReminderPush(sub, reminder);
       return Response.json({ scheduled: true, sent: true });
     } catch (err) {
-      return Response.json({ error: "Push failed", status: pushStatusCode(err) }, { status: 502 });
+      return Response.json(
+        { error: `The push service rejected the notification: ${errorDetail(err)}`, status: pushStatusCode(err) },
+        { status: 502 },
+      );
     }
   }
 
@@ -36,7 +40,7 @@ export async function POST(req: Request) {
     return Response.json({ scheduled: true, messageId });
   } catch (err) {
     console.error("QStash publish failed", err);
-    return Response.json({ error: "Could not queue the reminder" }, { status: 502 });
+    return Response.json({ error: `QStash refused the reminder: ${errorDetail(err)}` }, { status: 502 });
   }
 }
 
