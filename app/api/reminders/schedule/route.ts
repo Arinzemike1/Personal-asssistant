@@ -1,6 +1,9 @@
 import {
   cancelReminder,
   errorDetail,
+  isLocalAddress,
+  LOCAL_ADDRESS_HINT,
+  publicBaseUrl,
   isSchedulingConfigured,
   parseReminder,
   parseSubscription,
@@ -33,6 +36,10 @@ export async function POST(req: Request) {
         { status: 502 },
       );
     }
+  }
+
+  if (isLocalAddress(publicBaseUrl(req))) {
+    return Response.json({ error: LOCAL_ADDRESS_HINT }, { status: 400 });
   }
 
   try {

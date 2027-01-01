@@ -115,7 +115,7 @@ export function SettingsSheet({
   return (
     <Sheet open={open} onClose={onClose} label="Settings">
       <div className="flex items-center gap-3 pb-2">
-        <span className="grid size-12 place-items-center rounded-2xl bg-gradient-to-br from-brand-400 to-brand-600 text-white shadow-brand">
+        <span className="grid size-12 place-items-center rounded-2xl bg-linear-to-br from-brand-400 to-brand-600 text-white shadow-brand">
           <Sparkles className="size-6" />
         </span>
         <div>
@@ -163,8 +163,8 @@ export function SettingsSheet({
                 ? "Checking…"
                 : config.scheduling
                   ? "Set up. Reminders are sent from the server, so they arrive even when the app is closed."
-                  : "Reminders alert you while the app is open. Push delivery isn’t set up on the server yet, so alerts won’t arrive while it’s closed."}
-              {config?.scheduling && <BackgroundPanel open={open} />}
+                  : "Not set up on this server yet, so reminders only alert you while the app is open. Tap Check setup to see what’s missing."}
+              {config && <BackgroundPanel open={open} scheduling={config.scheduling} />}
             </>
           }
         />
@@ -225,7 +225,7 @@ const LEVEL_ICON = {
 };
 
 /** Troubleshooting for closed-app delivery: queue status, setup check, live test. */
-function BackgroundPanel({ open }: { open: boolean }) {
+function BackgroundPanel({ open, scheduling }: { open: boolean; scheduling: boolean }) {
   const [queued, setQueued] = useState<{ armed: number; total: number } | null>(null);
   const [error, setError] = useState<PushError | null>(null);
   const [checks, setChecks] = useState<ServerCheck[] | null>(null);
@@ -270,7 +270,7 @@ function BackgroundPanel({ open }: { open: boolean }) {
 
   return (
     <div className="mt-3 space-y-3 rounded-2xl bg-canvas p-3.5 text-[13px]">
-      {queued && queued.total > 0 && (
+      {scheduling && queued && queued.total > 0 && (
         <p className={queued.armed === queued.total ? "text-muted" : "font-semibold text-rose-600"}>
           {queued.armed} of {queued.total} upcoming reminder{queued.total === 1 ? "" : "s"} queued on the server.
         </p>
@@ -286,7 +286,13 @@ function BackgroundPanel({ open }: { open: boolean }) {
           {busy === "check" ? <Loader2 className="size-3.5 animate-spin" /> : <Stethoscope className="size-3.5" />}
           Check setup
         </button>
-        <button type="button" className={panelButton} onClick={test} disabled={busy !== null}>
+        <button
+          type="button"
+          className={panelButton}
+          onClick={test}
+          disabled={busy !== null || !scheduling}
+          title={scheduling ? undefined : "Finish the server setup first"}
+        >
           {busy === "test" ? <Loader2 className="size-3.5 animate-spin" /> : <Timer className="size-3.5" />}
           Test in 1 min
         </button>
@@ -298,7 +304,7 @@ function BackgroundPanel({ open }: { open: boolean }) {
             <li key={c.id} className="flex gap-2">
               <span className="mt-0.5 shrink-0">{LEVEL_ICON[c.level]}</span>
               <span>
-                <span className="font-semibold text-ink">{c.label}.</span> <span className="text-muted [overflow-wrap:anywhere]">{c.detail}</span>
+                <span className="font-semibold text-ink">{c.label}.</span> <span className="text-muted wrap-anywhere">{c.detail}</span>
               </span>
             </li>
           ))}

@@ -12,26 +12,38 @@ export interface ReminderPayload {
 
 const DAY = 24 * 60 * 60 * 1000;
 
+/**
+ * Read a server setting at request time. Reading by a variable name keeps
+ * Next.js from baking NEXT_PUBLIC_* values in at build time, and stray quotes
+ * or spaces pasted into a hosting dashboard are ignored.
+ */
+export function env(name: string): string | undefined {
+  const raw = process.env[name];
+  if (raw === undefined) return undefined;
+  const clean = raw.trim().replace(/^(["'])(.*)\1$/, "$2").trim();
+  return clean || undefined;
+}
+
 export function vapidPublicKey() {
-  return process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ?? process.env.VAPID_PUBLIC_KEY ?? "";
+  return env("NEXT_PUBLIC_VAPID_PUBLIC_KEY") ?? env("VAPID_PUBLIC_KEY") ?? "";
 }
 
 export function isPushConfigured() {
-  return Boolean(vapidPublicKey() && process.env.VAPID_PRIVATE_KEY);
+  return Boolean(vapidPublicKey() && env("VAPID_PRIVATE_KEY"));
 }
 
 export function isSchedulingConfigured() {
   return Boolean(
     isPushConfigured() &&
-      process.env.QSTASH_TOKEN &&
-      process.env.QSTASH_CURRENT_SIGNING_KEY &&
-      process.env.QSTASH_NEXT_SIGNING_KEY,
+      env("QSTASH_TOKEN") &&
+      env("QSTASH_CURRENT_SIGNING_KEY") &&
+      env("QSTASH_NEXT_SIGNING_KEY"),
   );
 }
 
 /** Longest delay one QStash message may carry; longer reminders hop. */
 export function maxDelayMs() {
-  const days = Number(process.env.QSTASH_MAX_DELAY_DAYS ?? 7);
+  const days = Number(env("QSTASH_MAX_DELAY_DAYS") ?? 7);
   return Math.max(1, Number.isFinite(days) ? days : 7) * DAY - 60 * 60 * 1000;
 }
 
@@ -39,37 +51,47 @@ let vapidReady = false;
 function ensureVapid() {
   if (vapidReady) return;
   webpush.setVapidDetails(
-    process.env.VAPID_SUBJECT ?? "mailto:admin@example.com",
+    env("VAPID_SUBJECT") ?? "mailto:admin@example.com",
     vapidPublicKey(),
-    process.env.VAPID_PRIVATE_KEY!,
+    env("VAPID_PRIVATE_KEY")!,
   );
   vapidReady = true;
 }
 
 export function qstash() {
   return new Client({
-    token: process.env.QSTASH_TOKEN!,
-    baseUrl: process.env.QSTASH_URL || undefined,
+    token: env("QSTASH_TOKEN")!,
+    baseUrl: env("QSTASH_URL") || undefined,
   });
 }
 
 export function receiver() {
   return new Receiver({
-    currentSigningKey: process.env.QSTASH_CURRENT_SIGNING_KEY!,
-    nextSigningKey: process.env.QSTASH_NEXT_SIGNING_KEY!,
+    currentSigningKey: env("QSTASH_CURRENT_SIGNING_KEY")!,
+    nextSigningKey: env("QSTASH_NEXT_SIGNING_KEY")!,
   });
 }
 
 /** The public origin QStash calls back. Must match between publish and verify. */
 export function publicBaseUrl(req: Request) {
-  if (process.env.APP_URL) return process.env.APP_URL.replace(/\/$/, "");
-  if (process.env.VERCEL_PROJECT_PRODUCTION_URL) {
-    return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
+  const appUrl = env("APP_URL");
+  if (appUrl) return appUrl.replace(/\/$/, "");
+  if (env("VERCEL_PROJECT_PRODUCTION_URL")) {
+    return `https://${env("VERCEL_PROJECT_PRODUCTION_URL")}`;
   }
   return new URL(req.url).origin;
 }
 
 export const deliverPath = "/api/push/deliver";
+
+/** QStash runs in the cloud, so it can't call an address on your own computer. */
+export function isLocalAddress(base: string) {
+  const host = new URL(base).hostname;
+  return host === "localhost" || host.endsWith(".localhost") || host === "127.0.0.1" || host === "[::1]" || host === "::1";
+}
+
+export const LOCAL_ADDRESS_HINT =
+  "QStash can't deliver to your computer (localhost), so closed-app reminders only work on the deployed app. To test locally, set APP_URL to a public tunnel URL.";
 
 export function labelFor(id: string) {
   return `reminder-${id}`;
@@ -208,7 +230,7 @@ export async function runChecks(req: Request): Promise<Check[]> {
   // 1. Variables present, and not pasted with quotes or spaces (hosting
   //    dashboards keep those as part of the value, unlike .env files).
   const required = SERVER_VARS.slice(0, 6);
-  const missing = required.filter((k) => !process.env[k]);
+  const missing = required.filter((k) => !env(k));
   const messy = SERVER_VARS.filter((k) => {
     const v = process.env[k];
     return v !== undefined && /^\s|\s$|^["']|["']$/.test(v);
@@ -216,18 +238,19 @@ export async function runChecks(req: Request): Promise<Check[]> {
   checks.push({
     id: "env",
     label: "Server settings",
-    level: missing.length || messy.length ? "fail" : "ok",
+    level: missing.length ? "fail" : messy.length ? "warn" : "ok",
     detail: [
-      missing.length && `Missing: ${missing.join(", ")}. Add them in your host's environment variables, then redeploy.`,
+      missing.length &&
+        `This server can't see: ${missing.join(", ")}. In Vercel → Settings → Environment Variables, add them with the Production box ticked, then redeploy (changes only apply to new deployments).`,
       messy.length &&
-        `These have quotes or spaces around the value: ${messy.join(", ")}. Remove them (paste the bare value) and redeploy.`,
+        `These have quotes or spaces around the value: ${messy.join(", ")}. They're ignored, but it's cleaner to paste the bare value.`,
     ]
       .filter(Boolean)
       .join(" ") || "All required variables are set.",
   });
 
   // 2. Push identity.
-  const subject = process.env.VAPID_SUBJECT ?? "";
+  const subject = env("VAPID_SUBJECT") ?? "";
   checks.push({
     id: "vapid",
     label: "Push keys",
@@ -250,7 +273,7 @@ export async function runChecks(req: Request): Promise<Check[]> {
   if (!isSchedulingConfigured()) return checks;
 
   // 3. QStash accepts our token at this region's URL.
-  const qstashUrl = process.env.QSTASH_URL || "https://qstash.upstash.io";
+  const qstashUrl = env("QSTASH_URL") || "https://qstash.upstash.io";
   try {
     await qstash().schedules.list();
     checks.push({ id: "qstash", label: "QStash account", level: "ok", detail: `Connected (${new URL(qstashUrl).host}).` });
@@ -267,6 +290,10 @@ export async function runChecks(req: Request): Promise<Check[]> {
   //    own "Invalid signature" answer; anything else means something sits in
   //    the way (deployment protection, wrong domain, …).
   const callback = `${publicBaseUrl(req)}${deliverPath}`;
+  if (isLocalAddress(callback)) {
+    checks.push({ id: "callback", label: "Delivery address", level: "warn", detail: LOCAL_ADDRESS_HINT });
+    return checks;
+  }
   try {
     const res = await fetch(callback, {
       method: "POST",
